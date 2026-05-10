@@ -1,0 +1,13 @@
+dash
+dash-bootstrap-components
+pandas
+numpy
+scikit-learn
+statsmodels
+plotly
+openpyxl
+xlsxwriter
+weasyprint
+pyarrow
+matplotlib
+seaborn
