@@ -118,8 +118,8 @@ def candidate_numeric_edges(
 
 
 def numeric_edges_summary(train: pd.DataFrame, variable: str, target: str, edges: list[float]) -> pd.DataFrame:
-    labels = [f"({format_edge(left)}, {format_edge(right)}]" for left, right in zip(edges[:-1], edges[1:])]
-    binned = pd.cut(train[variable], bins=edges, labels=labels, include_lowest=True)
+    labels = [numeric_bin_label(left, right) for left, right in zip(edges[:-1], edges[1:])]
+    binned = pd.cut(train[variable], bins=edges, labels=labels, right=False, include_lowest=True)
     result = binned.astype("object").where(train[variable].notna(), MISSING_LABEL).astype(str)
     summary = (
         pd.DataFrame({"bin": result, "target": train[target].astype(int)})
@@ -142,11 +142,192 @@ def candidate_min_share(summary: pd.DataFrame, total_rows: int) -> float:
     return float((non_missing["total"] / total_rows).min())
 
 
+def nice_number(value: float, do_round: bool) -> float:
+    if value <= 0 or not np.isfinite(value):
+        return 1.0
+    exponent = np.floor(np.log10(value))
+    fraction = value / (10 ** exponent)
+    if do_round:
+        if fraction < 1.5:
+            nice_fraction = 1
+        elif fraction < 3:
+            nice_fraction = 2
+        elif fraction < 7:
+            nice_fraction = 5
+        else:
+            nice_fraction = 10
+    else:
+        if fraction <= 1:
+            nice_fraction = 1
+        elif fraction <= 2:
+            nice_fraction = 2
+        elif fraction <= 5:
+            nice_fraction = 5
+        else:
+            nice_fraction = 10
+    return float(nice_fraction * (10 ** exponent))
+
+
+def pretty_breaks(values: pd.Series, n_breaks: int) -> list[float]:
+    clean = values.dropna().astype(float)
+    clean = clean[np.isfinite(clean)]
+    if clean.empty or clean.nunique() <= 1:
+        return []
+    min_value = float(clean.min())
+    max_value = float(clean.max())
+    if clean.nunique() < 10:
+        candidates = sorted(clean.unique().tolist())
+    else:
+        span = nice_number(max_value - min_value, False)
+        step = nice_number(span / max(int(n_breaks) - 1, 1), True)
+        start = np.floor(min_value / step) * step
+        end = np.ceil(max_value / step) * step
+        candidates = np.arange(start, end + step * 0.5, step).tolist()
+    interior = sorted({float(x) for x in candidates if min_value < float(x) < max_value})
+    if not interior:
+        quantiles = np.linspace(0, 1, min(int(n_breaks), clean.nunique()) + 1)
+        q_values = clean.quantile(quantiles).dropna().tolist()
+        interior = sorted({float(x) for x in q_values if min_value < float(x) < max_value})
+    return interior
+
+
+def scorecardpy_fine_breaks(non_missing: pd.DataFrame, variable: str, min_perc_fine_bin: float = 0.02) -> list[float]:
+    values = non_missing[variable].dropna().astype(float)
+    values = values[np.isfinite(values)]
+    if values.nunique() <= 1:
+        return []
+    if values.nunique() < 10:
+        trimmed = values
+    else:
+        q1, q3 = values.quantile([0.25, 0.75])
+        iqr = q3 - q1
+        if iqr == 0:
+            q1, q3 = values.quantile([0.01, 0.99])
+            iqr = q3 - q1
+        lower = q1 - 3 * iqr
+        upper = q3 + 3 * iqr
+        trimmed = values[(values >= lower) & (values <= upper)]
+        if trimmed.empty:
+            trimmed = values
+    n_breaks = int(np.trunc(1 / max(float(min_perc_fine_bin or 0.02), 1e-6)))
+    n_breaks = max(2, min(n_breaks, int(trimmed.nunique())))
+    return pretty_breaks(trimmed, n_breaks)
+
+
+def initial_fine_binning(non_missing: pd.DataFrame, variable: str, target: str, min_perc_fine_bin: float = 0.02) -> pd.DataFrame:
+    breaks = [-np.inf] + scorecardpy_fine_breaks(non_missing, variable, min_perc_fine_bin) + [np.inf]
+    breaks = sorted(set(breaks))
+    if len(breaks) < 3:
+        return pd.DataFrame(columns=["brkp", "bin", "good", "bad"])
+    labels = [numeric_bin_label(left, right) for left, right in zip(breaks[:-1], breaks[1:])]
+    binned = pd.cut(non_missing[variable], bins=breaks, labels=labels, right=False, include_lowest=True)
+    init_bin = (
+        pd.DataFrame({"bin": binned.astype(str), "target": non_missing[target].astype(int)})
+        .groupby("bin", dropna=False, sort=False)
+        .agg(good=("target", lambda x: int((x == 0).sum())), bad=("target", lambda x: int((x == 1).sum())))
+        .reset_index()
+    )
+    init_bin["brkp"] = init_bin["bin"].map(lambda label: float(label.split(",", 1)[0].strip("[")))
+    init_bin = init_bin[init_bin["good"] + init_bin["bad"] > 0].reset_index(drop=True)
+    while len(init_bin[(init_bin["good"] == 0) | (init_bin["bad"] == 0)]) > 0 and len(init_bin) > 1:
+        working = init_bin.copy()
+        working["count"] = working["good"] + working["bad"]
+        working["count_lag"] = working["count"].shift(1).fillna(len(non_missing) + 1)
+        working["count_lead"] = working["count"].shift(-1).fillna(len(non_missing) + 1)
+        working["merge_tolead"] = working["count_lag"] > working["count_lead"]
+        row = working[(working["good"] == 0) | (working["bad"] == 0)].sort_values("count").iloc[0]
+        idx = int(row.name)
+        target_idx = idx + 1 if bool(row["merge_tolead"]) and idx < len(init_bin) - 1 else idx - 1
+        if target_idx < 0:
+            target_idx = 1
+        target_brkp = init_bin.loc[target_idx, "brkp"]
+        init_bin.loc[idx, "brkp"] = target_brkp
+        init_bin = (
+            init_bin.groupby("brkp", sort=True)
+            .agg(bin=("bin", lambda x: "%,%".join(map(str, x))), good=("good", "sum"), bad=("bad", "sum"))
+            .reset_index()
+        )
+    return init_bin
+
+
+def fine_binning_candidate_summary(initial_binning: pd.DataFrame, breaks: list[float], total_rows: int) -> pd.DataFrame:
+    labels = [numeric_bin_label(left, right) for left, right in zip(breaks[:-1], breaks[1:])]
+    binned = pd.cut(initial_binning["brkp"], bins=breaks, labels=labels, right=False, include_lowest=True)
+    summary = (
+        initial_binning.assign(_bin=binned.astype(str))
+        .groupby("_bin", sort=False)
+        .agg(goods=("good", "sum"), bads=("bad", "sum"))
+        .reset_index()
+        .rename(columns={"_bin": "bin"})
+    )
+    summary["total"] = summary["goods"] + summary["bads"]
+    summary["count_share"] = summary["total"] / max(total_rows, 1)
+    return add_woe_iv(summary)
+
+
+def scorecardpy_tree_edges(
+    train: pd.DataFrame,
+    variable: str,
+    target: str,
+    max_bins: int,
+    min_bin_share: float,
+    stop_limit: float,
+    exact_bins: bool = False,
+    min_perc_fine_bin: float = 0.02,
+) -> tuple[list[float], float, list[dict[str, Any]]]:
+    non_missing = train.loc[train[variable].notna(), [variable, target]].copy()
+    initial_binning = initial_fine_binning(non_missing, variable, target, min_perc_fine_bin)
+    if initial_binning.empty or len(initial_binning) <= 1:
+        return [-np.inf, np.inf], 0.0, []
+
+    current_edges = [-np.inf, np.inf]
+    current_iv = 0.0
+    trace: list[dict[str, Any]] = []
+    max_bins = max(2, int(max_bins))
+    fine_breaks = sorted(set(float(x) for x in initial_binning["brkp"].tolist() if np.isfinite(float(x))))
+
+    while len(current_edges) - 1 < max_bins:
+        candidates = []
+        for break_value in fine_breaks:
+            if any(np.isclose(float(break_value), float(existing), rtol=0, atol=1e-10) for existing in current_edges if np.isfinite(existing)):
+                continue
+            candidate_edges = sorted(current_edges[:-1] + [float(break_value)] + [np.inf])
+            summary = fine_binning_candidate_summary(initial_binning, candidate_edges, len(non_missing))
+            min_share = float(summary["count_share"].min()) if not summary.empty else 0.0
+            if min_share < min_bin_share:
+                continue
+            iv = float(summary["iv"].sum())
+            candidates.append((iv, min_share, candidate_edges, float(break_value)))
+        if not candidates:
+            break
+        candidates.sort(key=lambda item: (item[0], item[3]), reverse=True)
+        best_iv, min_share, best_edges, selected_break = candidates[0]
+        gain_ratio = np.inf if current_iv <= 0 else (best_iv - current_iv) / max(abs(current_iv), 1e-9)
+        trace.append(
+            {
+                "requested_bins": int(len(best_edges) - 1),
+                "actual_bins": int(len(best_edges) - 1),
+                "iv": float(best_iv),
+                "min_bin_share": float(min_share),
+                "iv_gain_ratio": None if not np.isfinite(gain_ratio) else float(gain_ratio),
+                "selected_break": float(selected_break),
+                "edges": serialize_edges(best_edges),
+            }
+        )
+        previous_iv = current_iv
+        current_edges = best_edges
+        current_iv = best_iv
+        if not exact_bins and previous_iv > 0 and gain_ratio < stop_limit:
+            break
+
+    return current_edges, current_iv, trace
+
+
 def auto_bin(
     train: pd.DataFrame,
     variable: str,
     target: str,
-    max_bins: int = 5,
+    max_bins: int = 8,
     exact_bins: bool = False,
     min_bin_share: float = 0.05,
     stop_limit: float = 0.10,
@@ -164,50 +345,13 @@ def auto_bin(
             selected_iv = 0.0
             mode = "single_bin"
         elif exact_bins:
-            edges = candidate_numeric_edges(non_missing, variable, target, max_bins, min_bin_share)
+            edges, selected_iv, candidates = scorecardpy_tree_edges(train, variable, target, max_bins, min_bin_share, stop_limit, exact_bins=True)
             selected_bins = len(edges) - 1
-            selected_iv = numeric_edges_iv(train, variable, target, edges)
             mode = "exact"
         else:
-            best = None
-            previous_iv = None
-            for bins in range(2, max_bins + 1):
-                candidate_edges = candidate_numeric_edges(non_missing, variable, target, bins, min_bin_share)
-                if len(candidate_edges) < 3:
-                    continue
-                summary = numeric_edges_summary(train, variable, target, candidate_edges)
-                iv = float(summary["iv"].sum())
-                selected_count = len(candidate_edges) - 1
-                min_share = candidate_min_share(summary, len(train))
-                gain_ratio = None if previous_iv is None else (iv - previous_iv) / max(abs(previous_iv), 1e-9)
-                candidates.append(
-                    {
-                        "requested_bins": int(bins),
-                        "actual_bins": int(selected_count),
-                        "iv": iv,
-                        "min_bin_share": min_share,
-                        "iv_gain_ratio": None if gain_ratio is None else float(gain_ratio),
-                        "edges": serialize_edges(candidate_edges),
-                    }
-                )
-                if min_share < min_bin_share:
-                    break
-                if best is None:
-                    best = (iv, selected_count, candidate_edges)
-                    previous_iv = iv
-                    continue
-                if gain_ratio is not None and gain_ratio < stop_limit:
-                    break
-                if iv >= best[0]:
-                    best = (iv, selected_count, candidate_edges)
-                previous_iv = iv
-            if best is None:
-                edges = [-np.inf, np.inf]
-                selected_bins = 1
-                selected_iv = 0.0
-            else:
-                selected_iv, selected_bins, edges = best
-            mode = "scorecard_tree"
+            edges, selected_iv, candidates = scorecardpy_tree_edges(train, variable, target, max_bins, min_bin_share, stop_limit, exact_bins=False)
+            selected_bins = len(edges) - 1
+            mode = "scorecardpy_tree"
         return {
             "type": "numeric",
             "edges": serialize_edges(edges),
@@ -292,14 +436,17 @@ def deserialize_edges(edges: list[Any]) -> list[float]:
 def bin_series(series: pd.Series, config: dict[str, Any]) -> pd.Series:
     if config["type"] == "numeric":
         labels = []
+        legacy_labels = []
         edges = deserialize_edges(config["edges"])
         for left, right in zip(edges[:-1], edges[1:]):
-            labels.append(f"({format_edge(left)}, {format_edge(right)}]")
-        binned = pd.cut(series, bins=edges, labels=labels, include_lowest=True)
+            labels.append(numeric_bin_label(left, right))
+            legacy_labels.append(f"({format_edge(left)}, {format_edge(right)}]")
+        binned = pd.cut(series, bins=edges, labels=labels, right=False, include_lowest=True)
         result = binned.astype("object").where(series.notna(), MISSING_LABEL).astype(str)
         merge_map = config.get("merge_map", {})
         if merge_map:
-            result = result.map(lambda value: merge_map.get(str(value), str(value)))
+            legacy_lookup = dict(zip(labels, legacy_labels))
+            result = result.map(lambda value: merge_map.get(str(value), merge_map.get(legacy_lookup.get(str(value), ""), str(value))))
         return result
 
     categories = series.astype("object").where(series.notna(), MISSING_LABEL).astype(str)
@@ -328,6 +475,10 @@ def format_edge(value: float) -> str:
     return f"{value:.6g}"
 
 
+def numeric_bin_label(left: float, right: float) -> str:
+    return f"[{format_edge(left)}, {format_edge(right)})"
+
+
 def bin_summary(df: pd.DataFrame, variable: str, target: str, config: dict[str, Any]) -> pd.DataFrame:
     binned = bin_series(df[variable], config)
     summary = (
@@ -350,14 +501,16 @@ def bin_summary(df: pd.DataFrame, variable: str, target: str, config: dict[str, 
 
 def numeric_bin_order(config: dict[str, Any]) -> list[str]:
     edges = deserialize_edges(config.get("edges", []))
-    labels = [f"({format_edge(left)}, {format_edge(right)}]" for left, right in zip(edges[:-1], edges[1:])]
+    labels = [numeric_bin_label(left, right) for left, right in zip(edges[:-1], edges[1:])]
+    legacy_labels = [f"({format_edge(left)}, {format_edge(right)}]" for left, right in zip(edges[:-1], edges[1:])]
     labels.append(MISSING_LABEL)
+    legacy_labels.append(MISSING_LABEL)
     merge_map = config.get("merge_map", {})
     if not merge_map:
         return labels
     ordered = []
-    for label in labels:
-        mapped = merge_map.get(label, label)
+    for label, legacy_label in zip(labels, legacy_labels):
+        mapped = merge_map.get(label, merge_map.get(legacy_label, label))
         if mapped not in ordered:
             ordered.append(mapped)
     return ordered

@@ -31,6 +31,7 @@ from app.scoring import (
     format_edge,
     fit_model,
     make_bin_chart,
+    numeric_bin_label,
     parse_edges,
     parse_upload,
     normalize_target,
@@ -51,6 +52,42 @@ server = app.server
 
 def section_title(text: str):
     return html.H2(text, className="section-title")
+
+
+def step_title(number: int | str, title: str, help_text: str | None = None):
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.Span(str(number), className="step-number"),
+                    html.Div(
+                        [
+                            html.H2(title, className="section-title"),
+                            html.Div(help_text, className="section-help") if help_text else None,
+                        ],
+                        className="step-title-copy",
+                    ),
+                ],
+                className="step-title",
+            )
+        ]
+    )
+
+
+def control_group(title: str, children, help_text: str | None = None):
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.Div(title, className="control-group-title"),
+                    html.Div(help_text, className="control-group-help") if help_text else None,
+                ],
+                className="control-group-head",
+            ),
+            html.Div(children, className="control-group-body"),
+        ],
+        className="control-group",
+    )
 
 
 def slider_block(label: str, slider_id: str, value: int):
@@ -237,7 +274,7 @@ def data_setup_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("Data Upload"),
+                            step_title(1, "Data Upload", "Start with one dataset, or use prepared Train/Test files below."),
                             dcc.Upload(
                                 id="upload-data",
                                 children=html.Div(["Drop CSV, Excel, or Parquet here or ", html.A("browse")]),
@@ -259,7 +296,7 @@ def data_setup_tab():
                     ),
                     dbc.Col(
                         [
-                            section_title("Stratified Split"),
+                            step_title(2, "Sample Setup", "Create a stratified split or load prepared samples."),
                             dcc.Checklist(
                                 id="include-validation",
                                 options=[{"label": "Create a validation set", "value": "yes"}],
@@ -281,8 +318,19 @@ def data_setup_tab():
                                 className="control-row",
                             ),
                             html.Div(id="split-status", className="status-line"),
-                            html.H3("Or Upload Train / Test / Validation Separately", className="table-title mt-4"),
-                            html.Div("Use this when you already have development samples prepared outside the app.", className="muted"),
+                        ],
+                        md=12,
+                        lg=7,
+                        className="panel",
+                    ),
+                ],
+                className="g-3",
+            ),
+            dbc.Row(
+                [
+                    dbc.Col(
+                        [
+                            step_title("2B", "Upload Prepared Train / Test / Validation", "Use this instead of stratified split when your samples are already prepared."),
                             dbc.Row(
                                 [
                                     dbc.Col(dcc.Upload(id="train-upload", children=html.Div(["Train file"]), className="upload-box mini-upload", multiple=False), md=4),
@@ -302,9 +350,8 @@ def data_setup_tab():
                             html.Div(id="manual-split-status", className="status-line"),
                         ],
                         md=12,
-                        lg=7,
-                        className="panel",
-                    ),
+                        className="panel prepared-samples-panel",
+                    )
                 ],
                 className="g-3",
             ),
@@ -319,7 +366,7 @@ def data_setup_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("Project Save / Load"),
+                            step_title(3, "Project Save / Load", "Save progress after meaningful binning or modeling milestones."),
                             html.Div("Save your current app state and load it later to continue binning, modeling, reporting, and monitoring.", className="muted"),
                             dbc.Button("Save Project", id="save-project-button", color="primary", outline=True, className="me-2 mt-3"),
                             dcc.Upload(id="load-project-upload", children=dbc.Button("Load Project", color="secondary", outline=True, className="mt-3"), multiple=False),
@@ -343,7 +390,7 @@ def binning_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("Parent Variable Binning"),
+                            step_title(1, "Parent Variable Binning", "Choose a variable, auto-bin or apply manual edges, then confirm it for modeling."),
                             dbc.Row(
                                 [
                                     dbc.Col([dbc.Label("Active Variable"), dcc.Dropdown(id="active-variable")], md=3),
@@ -362,14 +409,6 @@ def binning_tab():
                             ),
                             dbc.Row(
                                 [
-                                    dbc.Col([dbc.Label("Minimum Bin Share"), dbc.Input(id="base-min-bin-share", type="number", value=0.05, min=0.01, max=0.49, step=0.01)], md=3),
-                                    dbc.Col([dbc.Label("IV Gain Stop Limit"), dbc.Input(id="base-stop-limit", type="number", value=0.10, min=0, max=1, step=0.01)], md=3),
-                                    dbc.Col(html.Div("When exact bin count is off, auto-bin grows splits until IV gain drops below the stop limit or a bin becomes too small.", className="muted mt-4"), md=6),
-                                ],
-                                className="control-row",
-                            ),
-                            dbc.Row(
-                                [
                                     dbc.Col(dbc.Button("Confirm Variable for Modeling", id="confirm-base-button", color="success", outline=True), md="auto"),
                                     dbc.Col(html.Div(id="bin-status", className="status-line inline-status"), md=True),
                                 ],
@@ -381,7 +420,7 @@ def binning_tab():
                     ),
                     dbc.Col(
                         [
-                            section_title("Confirmed Variable Workspace"),
+                            step_title(2, "Model Variable Workspace", "Confirmed variables stay here until you remove or reset them."),
                             html.Div("Use the x on a variable to remove it from the confirmed workspace. Original binned variables are still available as nested parents.", className="muted"),
                             html.Div(id="confirmed-variable-list", className="small-table"),
                             dcc.Dropdown(id="binning-model-variable-dropdown", multi=True, className="mt-2"),
@@ -436,7 +475,7 @@ def binning_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("Base Bin Merge Management"),
+                            step_title(3, "Base Bin Merge Management", "Merge or unmerge bins for the active base variable."),
                             html.Div("Merge or unmerge bins for the active base variable. Nested parent bins will use these final merged bins.", className="muted"),
                             dbc.Row(
                                 [
@@ -465,14 +504,36 @@ def binning_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("Nested Variable Builder"),
-                            html.Div("Choose a parent bin, bin a child variable inside it, then confirm it into one combined nested feature.", className="muted"),
+                            step_title(4, "Nested Variable Builder", "Route each parent bin to the child variable that best explains risk, then confirm into one combined feature."),
                             dbc.Row(
                                 [
                                     dbc.Col([dbc.Label("Parent Source"), dcc.Dropdown(id="parent-variable")], lg=3),
                                     dbc.Col([dbc.Label("Parent Bin"), dcc.Dropdown(id="parent-bin")], lg=3),
                                     dbc.Col([dbc.Label("Child Source"), dcc.Dropdown(id="child-variable")], lg=3),
-                                    dbc.Col([dbc.Label("Optional Custom Name"), dbc.Input(id="nested-feature-name", placeholder="Leave blank for auto name", autoComplete="off")], lg=3),
+                                    dbc.Col(
+                                        [
+                                            dbc.Label("Feature Mode"),
+                                            dcc.RadioItems(
+                                                id="nested-feature-mode",
+                                                options=[
+                                                    {"label": "Add to existing", "value": "existing"},
+                                                    {"label": "Create new", "value": "new"},
+                                                ],
+                                                value="existing",
+                                                inline=True,
+                                                className="compact-radio",
+                                            ),
+                                        ],
+                                        lg=3,
+                                    ),
+                                ],
+                                className="control-row",
+                            ),
+                            dbc.Row(
+                                [
+                                    dbc.Col([dbc.Label("Nested Feature Workspace"), dcc.Dropdown(id="nested-feature-workspace")], lg=4),
+                                    dbc.Col([dbc.Label("Optional Name Override"), dbc.Input(id="nested-feature-name", placeholder="Advanced: leave blank for auto name", autoComplete="off")], lg=4),
+                                    dbc.Col(html.Div(id="nested-workspace-summary", className="nested-workspace-summary"), lg=4),
                                 ],
                                 className="control-row",
                             ),
@@ -488,14 +549,6 @@ def binning_tab():
                                         ],
                                         md=4,
                                     ),
-                                ],
-                                className="control-row",
-                            ),
-                            dbc.Row(
-                                [
-                                    dbc.Col([dbc.Label("Child Minimum Bin Share"), dbc.Input(id="child-min-bin-share", type="number", value=0.05, min=0.01, max=0.49, step=0.01)], md=3),
-                                    dbc.Col([dbc.Label("Child IV Gain Stop Limit"), dbc.Input(id="child-stop-limit", type="number", value=0.10, min=0, max=1, step=0.01)], md=3),
-                                    dbc.Col(html.Div("The same scorecard-style auto-bin search is used inside the selected parent bin.", className="muted mt-4"), md=6),
                                 ],
                                 className="control-row",
                             ),
@@ -526,7 +579,7 @@ def binning_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("Combined Nested Review"),
+                            step_title(5, "Combined Nested Review", "Review the full nested feature across Train and Test before modeling."),
                             dbc.Row(
                                 [
                                     dbc.Col(html.Div(id="combined-nested-train-chart", children=empty_chart("Combined Nested Train")), md=6),
@@ -551,7 +604,7 @@ def binning_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("Merge Management"),
+                            step_title(6, "Nested Merge Management", "Merge or unmerge combined nested bins without rebuilding the nested feature."),
                             html.Div("Merge or unmerge combined nested bins without rebuilding the nested feature.", className="muted"),
                             dbc.Row(
                                 [
@@ -589,7 +642,7 @@ def modeling_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("Modeling & Score Scaling"),
+                            step_title(1, "Modeling & Score Scaling", "Fit the logistic model, review signs and VIF, then convert coefficients into points."),
                             dbc.Row(
                                 [
                                     dbc.Col([dbc.Label("Variables Used in Model"), dcc.Dropdown(id="model-variable-dropdown", multi=True)], md=12),
@@ -626,7 +679,7 @@ def modeling_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("Score Binning"),
+                            step_title(2, "Score Binning", "Create score bands from Train and mirror them to Test and Validation."),
                             dbc.Row(
                                 [
                                     dbc.Col([dbc.Label("Number of Score Bins"), dbc.Input(id="score-bin-count", type="number", value=5, min=2, max=20)], md=3),
@@ -652,7 +705,7 @@ def modeling_tab():
                                 ],
                                 className="g-3",
                             ),
-                            section_title("Score Groups"),
+                            step_title(3, "Score Groups", "Map score ranges into business-friendly risk groups."),
                             dbc.Row(
                                 [
                                     dbc.Col([dbc.Label("Deep/Subprime Cutoff"), dbc.Input(id="score-cutoff-1", type="number", value=580)], md=3),
@@ -682,7 +735,7 @@ def variable_review_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("Final Variable Review"),
+                            step_title(1, "Final Variable Review", "Check every selected variable, its lineage, and its Train/Test binning before modeling."),
                             html.Div("Review every confirmed model variable graphically before fitting logistic regression.", className="muted"),
                             html.Div(id="variable-review-status", className="status-line"),
                         ],
@@ -704,7 +757,7 @@ def reporting_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("Report"),
+                            step_title(1, "Report", "Consolidate model outputs, charts, exports, and scored datasets."),
                             html.Div("This page consolidates the fitted scorecard, selected variables, performance, score distributions, and score group summary.", className="muted"),
                             dbc.Button("Export Report to Excel", id="excel-button", color="primary", className="me-2 mt-3"),
                             dbc.Button("Generate HTML/PDF Report", id="report-button", color="secondary", className="mt-3"),
@@ -748,7 +801,7 @@ def psi_csi_tab():
                 [
                     dbc.Col(
                         [
-                            section_title("PSI / CSI Monitoring"),
+                            step_title(1, "PSI / CSI Monitoring", "Compare development samples and uploaded monitoring files against Train."),
                             html.Div("Compare Train against Test, Validation if available, and optional uploaded monitoring datasets.", className="muted"),
                             dcc.Upload(
                                 id="psi-csi-upload",
@@ -1243,12 +1296,16 @@ def review_variable_sections(split_payload, configs, interactions, confirmed):
 
 
 def binning_audit_block(variable: str, config: dict, interactions: list[dict]):
+    interaction = next((item for item in interactions or [] if item.get("name") == variable), None)
+    if interaction:
+        return nested_audit_block(variable, config, interaction, interactions or [])
+
     rows = []
     if config.get("type") == "numeric":
         rows.append({"item": "type", "detail": "numeric"})
         if config.get("auto_bin_mode"):
             rows.append({"item": "auto bin mode", "detail": f"{config.get('auto_bin_mode')} / requested max {config.get('requested_bins')} bins / selected {config.get('selected_bins')} bins / selected IV {float(config.get('selected_iv', 0)):.4f} / max candidate IV {float(config.get('max_candidate_iv', config.get('selected_iv', 0))):.4f}"})
-            if config.get("auto_bin_mode") == "scorecard_tree":
+            if config.get("auto_bin_mode") in {"scorecard_tree", "scorecardpy_tree"}:
                 rows.append({"item": "scorecard controls", "detail": f"minimum bin share {float(config.get('min_bin_share', 0.05)):.2%} / IV gain stop limit {float(config.get('stop_limit', 0.10)):.2f}"})
                 trace = config.get("candidate_trace") or []
                 if trace:
@@ -1274,37 +1331,6 @@ def binning_audit_block(variable: str, config: dict, interactions: list[dict]):
     else:
         rows.append({"item": "merge", "detail": "No merged bins"})
 
-    interaction = next((item for item in interactions or [] if item.get("name") == variable), None)
-    if interaction:
-        nested_merge_map = interaction.get("merge_map", {})
-        if nested_merge_map:
-            for original, merged in nested_merge_map.items():
-                rows.append({"item": "nested merge", "detail": f"{original} -> {merged}"})
-        else:
-            rows.append({"item": "nested merge", "detail": "No merged nested bins"})
-        rows.append({"item": "nested parent", "detail": interaction.get("parent")})
-        rows.append({"item": "nested child", "detail": interaction.get("child")})
-        parent_config = interaction.get("parent_config", {})
-        if parent_config.get("type") == "numeric":
-            rows.append({"item": "parent cutoffs", "detail": ", ".join(format_edge(edge) for edge in deserialize_edges(parent_config.get("edges", [])))})
-        elif parent_config:
-            rows.append({"item": "parent categories", "detail": " -> ".join(map(str, parent_config.get("categories", [])))})
-        for idx, rule in enumerate(interaction.get("rules", []), start=1):
-            child_config = rule.get("child_config", {})
-            if child_config.get("type") == "numeric":
-                detail = ", ".join(format_edge(edge) for edge in deserialize_edges(child_config.get("edges", [])))
-                if child_config.get("auto_bin_mode") == "scorecard_tree":
-                    detail = (
-                        f"{detail} | scorecard tree selected {child_config.get('selected_bins')} of max {child_config.get('requested_bins')} bins, "
-                        f"IV {float(child_config.get('selected_iv', 0)):.4f}, min share {float(child_config.get('min_bin_share', 0.05)):.2%}, "
-                        f"stop limit {float(child_config.get('stop_limit', 0.10)):.2f}"
-                    )
-            else:
-                detail = " -> ".join(map(str, child_config.get("categories", [])))
-            rows.append({"item": f"rule {idx}", "detail": f"if parent bin = {rule.get('parent_bin')}, child {rule.get('child')} bins: {detail}"})
-        for step in lineage_steps(interaction, interactions or []):
-            rows.append({"item": f"lineage {step['title']}", "detail": step["body"]})
-
     return dash_table.DataTable(
         data=rows,
         columns=[{"name": "item", "id": "item"}, {"name": "detail", "id": "detail"}],
@@ -1315,28 +1341,107 @@ def binning_audit_block(variable: str, config: dict, interactions: list[dict]):
     )
 
 
+def child_config_summary(config: dict) -> str:
+    if config.get("type") == "numeric":
+        return ", ".join(format_edge(edge) for edge in deserialize_edges(config.get("edges", [])))
+    categories = list(map(str, config.get("categories", [])))
+    return " -> ".join(categories[:8]) + (f" -> +{len(categories) - 8} more" if len(categories) > 8 else "")
+
+
+def nested_audit_block(variable: str, config: dict, interaction: dict, interactions: list[dict]):
+    parent_config = interaction.get("parent_config", {})
+    parent_detail = ""
+    if parent_config.get("type") == "numeric":
+        parent_detail = ", ".join(format_edge(edge) for edge in deserialize_edges(parent_config.get("edges", [])))
+    elif parent_config:
+        parent_detail = " -> ".join(map(str, parent_config.get("categories", [])))
+
+    children = nested_feature_children(interaction)
+    summary_cards = html.Div(
+        [
+            html.Div([html.Div("Parent"), html.Strong(interaction.get("parent", "")), html.Small(parent_detail)], className="audit-summary-card"),
+            html.Div([html.Div("Children"), html.Strong(", ".join(children) if children else interaction.get("child", "")), html.Small(f"{len(interaction.get('rules', []))} configured parent bins")], className="audit-summary-card"),
+            html.Div([html.Div("Final Bins"), html.Strong(f"{len(config.get('categories', [])):,}"), html.Small("after nested rules and merges")], className="audit-summary-card"),
+        ],
+        className="audit-summary-grid",
+    )
+
+    rule_rows = []
+    for idx, rule in enumerate(interaction.get("rules", []), start=1):
+        child_config = rule.get("child_config", {})
+        rule_rows.append(
+            {
+                "rule": f"Rule {idx}",
+                "when_parent_bin_is": rule.get("parent_bin"),
+                "then_bin_child": rule.get("child"),
+                "child_binning": child_config_summary(child_config),
+            }
+        )
+    rule_table = dash_table.DataTable(
+        data=rule_rows,
+        columns=[{"name": col, "id": col} for col in ["rule", "when_parent_bin_is", "then_bin_child", "child_binning"]],
+        page_size=8,
+        style_table={"overflowX": "auto"},
+        style_cell={"fontFamily": "Arial", "fontSize": 12, "padding": "8px", "textAlign": "left", "whiteSpace": "normal", "height": "auto"},
+        style_header={"backgroundColor": "#1f2937", "color": "white", "fontWeight": "bold"},
+    )
+
+    merge_map = interaction.get("merge_map", {})
+    merge_groups = {}
+    for original, merged in merge_map.items():
+        merge_groups.setdefault(str(merged), []).append(str(original))
+    merge_rows = [{"final_bin": group, "merged_from": " + ".join(sorted(members)), "members": len(members)} for group, members in sorted(merge_groups.items())]
+    merge_content = (
+        dash_table.DataTable(
+            data=merge_rows,
+            columns=[{"name": col, "id": col} for col in ["final_bin", "members", "merged_from"]],
+            page_size=8,
+            style_table={"overflowX": "auto"},
+            style_cell={"fontFamily": "Arial", "fontSize": 12, "padding": "8px", "textAlign": "left", "whiteSpace": "normal", "height": "auto"},
+            style_header={"backgroundColor": "#1f2937", "color": "white", "fontWeight": "bold"},
+        )
+        if merge_rows
+        else html.Div("No nested bin merges have been applied.", className="muted")
+    )
+
+    return html.Div(
+        [
+            summary_cards,
+            html.Div([html.H3("Routing Rules", className="table-title"), rule_table], className="audit-section"),
+            html.Div([html.H3("Merge Groups", className="table-title"), merge_content], className="audit-section"),
+        ],
+        className="nested-audit",
+    )
+
+
 def nested_combination_matrix(variable: str, interactions: list[dict]):
     interaction = next((item for item in interactions or [] if item.get("name") == variable), None)
     if not interaction:
         return None
     rows = []
     merge_map = interaction.get("merge_map", {})
+    merge_members = {}
+    for original, merged in merge_map.items():
+        merge_members.setdefault(str(merged), []).append(str(original))
     for rule in interaction.get("rules", []):
         parent_bin = str(rule.get("parent_bin"))
         child_config = rule.get("child_config", {})
         if child_config.get("type") == "numeric":
-            child_bins = [f"({format_edge(left)}, {format_edge(right)}]" for left, right in zip(deserialize_edges(child_config.get("edges", []))[:-1], deserialize_edges(child_config.get("edges", []))[1:])]
+            child_bins = [numeric_bin_label(left, right) for left, right in zip(deserialize_edges(child_config.get("edges", []))[:-1], deserialize_edges(child_config.get("edges", []))[1:])]
             child_bins.append("Missing")
         else:
             child_bins = list(map(str, child_config.get("categories", [])))
         for child_bin in child_bins:
             combined = f"{parent_bin} | {child_bin}"
+            final_bin = merge_map.get(combined, combined)
+            members = sorted(merge_members.get(str(final_bin), []))
             rows.append(
                 {
                     "parent_bin": parent_bin,
                     "child_bin": child_bin,
-                    "final_bin": merge_map.get(combined, combined),
+                    "final_bin": final_bin,
                     "merged": "yes" if combined in merge_map else "no",
+                    "merge_members": " + ".join(members) if members else "",
                 }
             )
     if not rows:
@@ -1356,10 +1461,14 @@ def nested_combination_matrix(variable: str, interactions: list[dict]):
         )
     return dash_table.DataTable(
         data=rows,
-        columns=[{"name": col, "id": col} for col in ["parent_bin", "child_bin", "final_bin", "merged"]],
+        columns=[{"name": col, "id": col} for col in ["parent_bin", "child_bin", "final_bin", "merged", "merge_members"]],
         page_size=15,
         style_table={"overflowX": "auto"},
         style_cell={"fontFamily": "Arial", "fontSize": 12, "padding": "7px", "textAlign": "left", "whiteSpace": "normal", "height": "auto"},
+        style_cell_conditional=[
+            {"if": {"column_id": "merge_members"}, "minWidth": "340px", "width": "420px", "maxWidth": "720px"},
+            {"if": {"column_id": "merged"}, "width": "90px"},
+        ],
         style_header={"backgroundColor": "#1f2937", "color": "white", "fontWeight": "bold"},
         style_data_conditional=style_data_conditional,
     )
@@ -1612,7 +1721,8 @@ def selected_interactions(interactions, selected_variables=None, confirmed=None)
             item = lookup.get(name)
             if not item:
                 continue
-            for dependency in [item.get("parent"), item.get("child")]:
+            rule_children = [rule.get("child") for rule in item.get("rules", []) if rule.get("child")]
+            for dependency in [item.get("parent"), item.get("child"), *rule_children]:
                 if dependency in lookup and dependency not in required:
                     required.add(dependency)
                     changed = True
@@ -1633,7 +1743,9 @@ def nested_options_from_state(split_payload, interactions, selected_variables=No
     options = [{"label": f"Original: {name}", "value": name} for name in variables]
     for item in visible_interactions(interactions, selected_variables, confirmed):
         depth = item.get("depth", 1)
-        hint = f"{item.get('parent')} -> {item.get('child')}"
+        children = sorted({rule.get("child") for rule in item.get("rules", []) if rule.get("child")})
+        child_hint = children[0] if len(children) == 1 else f"{len(children)} child variables"
+        hint = f"{item.get('parent')} -> {child_hint}"
         options.append({"label": f"Nested L{depth}: {item['name']} ({hint})", "value": item["name"]})
     return options
 
@@ -1654,6 +1766,27 @@ def unique_output_path(path: Path) -> Path:
 def interaction_depth(name: str, interactions: list[dict]) -> int:
     item = next((candidate for candidate in interactions or [] if candidate["name"] == name), None)
     return int(item.get("depth", 1)) if item else 0
+
+
+def nested_feature_children(item: dict) -> list[str]:
+    return sorted({rule.get("child") for rule in item.get("rules", []) if rule.get("child")})
+
+
+def next_nested_feature_name(parent: str | None, interactions: list[dict] | None) -> str:
+    base = nested_feature_name(parent)
+    if not base:
+        return ""
+    existing = {item.get("name") for item in interactions or []}
+    if base not in existing:
+        return base
+    counter = 2
+    while f"{base}_{counter}" in existing:
+        counter += 1
+    return f"{base}_{counter}"
+
+
+def compatible_nested_features(parent: str | None, interactions: list[dict] | None) -> list[dict]:
+    return [item for item in interactions or [] if item.get("parent") == parent]
 
 
 def auto_merge_name(prefix: str, bins: list[str] | None):
@@ -1876,6 +2009,11 @@ def load_project(contents, filename):
 )
 def restore_loaded_project_controls(raw_payload, split_payload):
     if not raw_payload:
+        if split_payload:
+            variables = (split_payload or {}).get("variables") or []
+            active_options = [{"label": col, "value": col} for col in variables]
+            active_value = variables[0] if variables else None
+            return no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, active_options, active_value
         return [], None, [], [], [], [], [], [], [], None
     df = dataframe_from_json(raw_payload)
     if df is None or df.empty:
@@ -1918,9 +2056,10 @@ def load_manual_split_files(train_contents, test_contents, validation_contents, 
         test = parse_optional_upload(test_contents, test_name)
         validation = parse_optional_upload(validation_contents, validation_name)
         if train is None:
-            raise ValueError("Upload at least a Train file first.")
+            return no_update, no_update, no_update, [], [], "Upload Train and Test files to prepare a manual split."
         if test is None:
-            raise ValueError("Upload a Test file.")
+            options = [{"label": col, "value": col} for col in train.columns]
+            return dataframe_to_json(train), no_update, no_update, options, options, f"Loaded Train {len(train):,} rows. Upload Test file to continue."
         common = set(train.columns).intersection(test.columns)
         if validation is not None:
             common = common.intersection(validation.columns)
@@ -1965,9 +2104,37 @@ def toggle_validation_slider(include_validation):
 
 
 @app.callback(
+    Output("train-slider", "value"),
+    Output("test-slider", "value"),
+    Output("validation-slider", "value"),
+    Input("include-validation", "value"),
+    Input("train-slider", "value"),
+    Input("test-slider", "value"),
+)
+def sync_split_sliders(include_validation, train_pct, test_pct):
+    trigger = callback_context.triggered[0]["prop_id"].split(".")[0] if callback_context.triggered else ""
+    use_validation = "yes" in (include_validation or [])
+    if use_validation:
+        if trigger == "include-validation":
+            return 60, 20, 20
+        train_pct = int(train_pct or 60)
+        test_pct = int(test_pct or 20)
+        validation_pct = max(0, 100 - train_pct - test_pct)
+        return train_pct, test_pct, validation_pct
+    if trigger == "include-validation":
+        return 70, 30, 0
+    if trigger == "test-slider":
+        test_pct = max(0, min(int(test_pct or 30), 100))
+        return 100 - test_pct, test_pct, 0
+    train_pct = max(0, min(int(train_pct or 70), 100))
+    return train_pct, 100 - train_pct, 0
+
+
+@app.callback(
     Output("split-store", "data"),
     Output("split-status", "children"),
     Output("active-variable", "options"),
+    Output("active-variable", "value"),
     Input("split-button", "n_clicks"),
     State("raw-data-store", "data"),
     State("target-dropdown", "value"),
@@ -2012,15 +2179,16 @@ def create_split(_, raw_payload, target, variables, include_validation, train_pc
         if use_validation:
             rates.append(f"Validation {len(splits.validation):,} rows, bad rate {splits.validation[target].mean():.2%}")
         options = [{"label": col, "value": col} for col in variables]
-        return payload, " | ".join(rates), options
+        return payload, " | ".join(rates), options, variables[0] if variables else None
     except Exception as exc:
-        return no_update, f"Split failed: {exc}", no_update
+        return no_update, f"Split failed: {exc}", no_update, no_update
 
 
 @app.callback(
     Output("split-store", "data", allow_duplicate=True),
     Output("manual-split-status", "children", allow_duplicate=True),
     Output("active-variable", "options", allow_duplicate=True),
+    Output("active-variable", "value", allow_duplicate=True),
     Input("manual-split-button", "n_clicks"),
     State("manual-train-store", "data"),
     State("manual-test-store", "data"),
@@ -2063,9 +2231,9 @@ def create_manual_split(_, train_payload, test_payload, validation_payload, targ
         if not validation.empty:
             rates.append(f"Validation {len(validation):,} rows, bad rate {validation[target].mean():.2%}")
         options = [{"label": col, "value": col} for col in variables]
-        return payload, " | ".join(rates), options
+        return payload, " | ".join(rates), options, variables[0] if variables else None
     except Exception as exc:
-        return no_update, f"Manual split failed: {exc}", no_update
+        return no_update, f"Manual split failed: {exc}", no_update, no_update
 
 
 @app.callback(
@@ -2077,13 +2245,11 @@ def create_manual_split(_, train_payload, test_payload, validation_payload, targ
     State("active-variable", "value"),
     State("max-bins", "value"),
     State("base-exact-bins", "value"),
-    State("base-min-bin-share", "value"),
-    State("base-stop-limit", "value"),
     State("manual-edges", "value"),
     State("bin-config-store", "data"),
     prevent_initial_call=True,
 )
-def update_bins(auto_clicks, manual_clicks, split_payload, variable, max_bins, exact_bins_value, min_bin_share, stop_limit, manual_edges, configs):
+def update_bins(auto_clicks, manual_clicks, split_payload, variable, max_bins, exact_bins_value, manual_edges, configs):
     try:
         if not split_payload or not variable:
             raise ValueError("Create a split and choose a variable first.")
@@ -2100,8 +2266,8 @@ def update_bins(auto_clicks, manual_clicks, split_payload, variable, max_bins, e
                 target,
                 int(max_bins or 8),
                 exact_bins=exact_bins,
-                min_bin_share=float(min_bin_share or 0.05),
-                stop_limit=float(stop_limit or 0.10),
+                min_bin_share=0.05,
+                stop_limit=0.10,
             )
             if configs[variable].get("type") == "numeric":
                 if exact_bins:
@@ -2118,8 +2284,8 @@ def update_bins(auto_clicks, manual_clicks, split_payload, variable, max_bins, e
                 target,
                 int(max_bins or 8),
                 exact_bins=("yes" in (exact_bins_value or [])),
-                min_bin_share=float(min_bin_share or 0.05),
-                stop_limit=float(stop_limit or 0.10),
+                min_bin_share=0.05,
+                stop_limit=0.10,
             )
         configs[variable]["type"] = "numeric"
         configs[variable]["edges"] = parse_edges(manual_edges or "")
@@ -2343,16 +2509,16 @@ def unmerge_base_group(_, variable, group, configs):
     State("parent-variable", "value"),
     State("parent-bin", "value"),
     State("child-variable", "value"),
+    State("nested-feature-mode", "value"),
+    State("nested-feature-workspace", "value"),
     State("child-max-bins", "value"),
     State("child-exact-bins", "value"),
-    State("child-min-bin-share", "value"),
-    State("child-stop-limit", "value"),
     State("child-manual-edges", "value"),
     State("nested-feature-name", "value"),
     State("nested-preview-store", "data"),
     prevent_initial_call=True,
 )
-def preview_interaction(auto_clicks, manual_clicks, split_payload, configs, interactions, parent, parent_bin, child, child_max_bins, child_exact_bins_value, child_min_bin_share, child_stop_limit, child_manual_edges, feature_name, current_preview):
+def preview_interaction(auto_clicks, manual_clicks, split_payload, configs, interactions, parent, parent_bin, child, feature_mode, feature_workspace, child_max_bins, child_exact_bins_value, child_manual_edges, feature_name, current_preview):
     try:
         if not split_payload or not parent or not parent_bin or not child:
             raise ValueError("Choose parent, parent bin, and child.")
@@ -2381,12 +2547,20 @@ def preview_interaction(auto_clicks, manual_clicks, split_payload, configs, inte
                 target,
                 int(child_max_bins or 8),
                 exact_bins=("yes" in (child_exact_bins_value or [])),
-                min_bin_share=float(child_min_bin_share or 0.05),
-                stop_limit=float(child_stop_limit or 0.10),
+                min_bin_share=0.05,
+                stop_limit=0.10,
             )
             action = "Auto-binned child"
-        auto_name = nested_feature_name(parent, parent_bin, child)
-        name = clean_feature_name(feature_name) or auto_name
+        existing_names = {item.get("name") for item in compatible_nested_features(parent, interactions or [])}
+        if clean_feature_name(feature_name):
+            name = clean_feature_name(feature_name)
+        elif feature_mode == "new":
+            name = feature_workspace if feature_workspace and feature_workspace not in existing_names else next_nested_feature_name(parent, interactions or [])
+        elif feature_workspace in existing_names:
+            name = feature_workspace
+        else:
+            name = nested_feature_name(parent) if nested_feature_name(parent) in existing_names else next_nested_feature_name(parent, interactions or [])
+        auto_name = name
         depth = max(interaction_depth(parent, interactions or []), interaction_depth(child, interactions or [])) + 1
         preview = {
             "name": name,
@@ -2412,6 +2586,45 @@ def preview_interaction(auto_clicks, manual_clicks, split_payload, configs, inte
 )
 def suggest_nested_feature_name(parent, parent_bin, child, current):
     return current or ""
+
+
+@app.callback(
+    Output("nested-feature-workspace", "options"),
+    Output("nested-feature-workspace", "value"),
+    Output("nested-workspace-summary", "children"),
+    Input("parent-variable", "value"),
+    Input("nested-feature-mode", "value"),
+    Input("interaction-store", "data"),
+    State("nested-feature-workspace", "value"),
+)
+def refresh_nested_workspace(parent, mode, interactions, current):
+    if not parent:
+        return [], None, html.Div("Choose a parent source first.", className="muted")
+    compatible = compatible_nested_features(parent, interactions or [])
+    existing_options = []
+    for item in compatible:
+        children = nested_feature_children(item)
+        child_text = children[0] if len(children) == 1 else f"{len(children)} children"
+        existing_options.append({"label": f"{item['name']} ({len(item.get('rules', []))} rules, {child_text})", "value": item["name"]})
+    if mode == "new":
+        suggested = next_nested_feature_name(parent, interactions or [])
+        options = [{"label": f"Create {suggested}", "value": suggested}]
+        summary = html.Div([html.Strong("Creating: "), html.Span(suggested), html.Div("A new parent-level nested variable will be created.", className="muted")])
+        return options, suggested, summary
+    if existing_options:
+        existing_values = {item["value"] for item in existing_options}
+        value = current if current in existing_values else existing_options[-1]["value"]
+        selected = next((item for item in compatible if item.get("name") == value), None)
+        rules = selected.get("rules", []) if selected else []
+        rule_lines = [html.Div(f"{rule.get('parent_bin')} -> {rule.get('child')}", className="muted") for rule in rules[:4]]
+        if len(rules) > 4:
+            rule_lines.append(html.Div(f"+ {len(rules) - 4} more rules", className="muted"))
+        summary = html.Div([html.Strong("Adding to: "), html.Span(value), *rule_lines])
+        return existing_options, value, summary
+    suggested = next_nested_feature_name(parent, interactions or [])
+    options = [{"label": f"Create {suggested}", "value": suggested}]
+    summary = html.Div([html.Strong("No existing workspace. "), html.Span(f"Creating {suggested}.")])
+    return options, suggested, summary
 
 
 @app.callback(
@@ -2477,9 +2690,37 @@ def confirm_interaction(_, preview, parent, parent_bin, child, current, confirme
         duplicate = next((item for item in current if item["name"] == preview["name"]), None)
         if duplicate and duplicate.get("parent") != preview.get("parent"):
             raise ValueError(f"Feature name {preview['name']} already exists with a different parent. Choose a different nested feature name.")
+        if not duplicate and preview.get("name") == nested_feature_name(preview.get("parent")):
+            legacy_items = [item for item in current if is_legacy_parent_child_nested(item, preview.get("parent"))]
+            if legacy_items:
+                merged_preview = dict(preview)
+                merged_rules = []
+                merged_map = {}
+                for item in legacy_items:
+                    merged_rules.extend(item.get("rules", []))
+                    merged_map.update(item.get("merge_map", {}))
+                merged_rules.append(new_rule)
+                deduped_rules = {}
+                for rule in merged_rules:
+                    deduped_rules[rule["parent_bin"]] = rule
+                merged_preview["rules"] = list(deduped_rules.values())
+                if merged_map:
+                    merged_preview["merge_map"] = merged_map
+                children = sorted({rule.get("child") for rule in merged_preview.get("rules", []) if rule.get("child")})
+                merged_preview["child"] = children[0] if len(children) == 1 else "multiple child variables"
+                legacy_names = {item["name"] for item in legacy_items}
+                current = [item for item in current if item["name"] not in legacy_names]
+                current.append(merged_preview)
+                confirmed = [item for item in (confirmed or []) if item.get("name") not in legacy_names]
+                entry = {"type": "interaction", "name": merged_preview["name"]}
+                if entry not in confirmed:
+                    confirmed.append(entry)
+                return current, confirmed, f"Combined existing nested rules into {merged_preview['name']} as one parent-level model variable."
         if duplicate:
             existing_bins = {rule["parent_bin"] for rule in duplicate.get("rules", [])}
             duplicate["parent_config"] = preview["parent_config"]
+            duplicate["auto_name"] = preview.get("auto_name", duplicate.get("auto_name"))
+            duplicate["depth"] = max(int(duplicate.get("depth", 1)), int(preview.get("depth", 1)))
             if new_rule["parent_bin"] in existing_bins:
                 duplicate["rules"] = [new_rule if rule["parent_bin"] == new_rule["parent_bin"] else rule for rule in duplicate["rules"]]
                 action = "Updated"
@@ -2489,6 +2730,7 @@ def confirm_interaction(_, preview, parent, parent_bin, child, current, confirme
             children = sorted({rule.get("child") for rule in duplicate.get("rules", []) if rule.get("child")})
             duplicate["child"] = children[0] if len(children) == 1 else "multiple child variables"
         else:
+            preview["child"] = new_rule.get("child")
             current.append(preview)
             action = "Confirmed"
         confirmed = confirmed or []
@@ -2500,8 +2742,18 @@ def confirm_interaction(_, preview, parent, parent_bin, child, current, confirme
         return no_update, no_update, f"Confirm nested feature failed: {exc}"
 
 
-def nested_feature_name(parent, parent_bin, child):
-    return clean_feature_name(f"{parent}_{child}_nested")[:90]
+def nested_feature_name(parent):
+    return clean_feature_name(f"{parent}_nested")[:90]
+
+
+def is_legacy_parent_child_nested(item: dict, parent: str | None) -> bool:
+    if not parent or item.get("parent") != parent:
+        return False
+    children = {rule.get("child") for rule in item.get("rules", []) if rule.get("child")}
+    if not children and item.get("child"):
+        children = {item.get("child")}
+    legacy_names = {clean_feature_name(f"{parent}_{child}_nested")[:90] for child in children if child}
+    return item.get("name") in legacy_names
 
 
 def clean_feature_name(value):
@@ -2529,6 +2781,8 @@ def render_interactions(interactions, confirmed):
     cards = []
     for item in display_interactions:
         steps = lineage_steps(item, interactions)
+        children = sorted({rule.get("child") for rule in item.get("rules", []) if rule.get("child")})
+        child_text = children[0] if len(children) == 1 else ", ".join(children)
         cards.append(
             html.Div(
                 [
@@ -2555,7 +2809,7 @@ def render_interactions(interactions, confirmed):
                     html.Div(
                         [
                             html.Span(f"Parent: {item['parent']}"),
-                            html.Span(f"Child: {item['child']}"),
+                            html.Span(f"Children: {child_text or item.get('child', '')}"),
                             html.Span(f"Configured parent bins: {len(item.get('rules', []))}"),
                         ],
                         className="lineage-meta",
@@ -3389,13 +3643,34 @@ app.index_string = """
             .app-tab { padding:12px 18px !important; border:1px solid #dbe2ea !important; border-bottom:0 !important; background:#eef2f7 !important; color:#334155 !important; font-weight:700; }
             .app-tab-selected { padding:12px 18px !important; border:1px solid #dbe2ea !important; border-bottom:1px solid white !important; background:white !important; color:#0f172a !important; font-weight:800; }
             .tab-body { padding-top:12px; }
-            .panel { background:white; border:1px solid #dbe2ea; border-radius:8px; padding:16px; margin-bottom:14px; box-shadow:0 1px 2px rgba(20,30,40,.04); }
-            .section-title { font-size:17px; font-weight:700; margin-bottom:14px; }
+            .panel { background:white; border:1px solid #dbe2ea; border-radius:10px; padding:18px; margin-bottom:16px; box-shadow:0 8px 24px rgba(15,23,42,.045); }
+            .section-title { font-size:17px; font-weight:800; margin:0; color:#0f172a; }
+            .step-title { display:flex; align-items:flex-start; gap:10px; padding-bottom:14px; margin-bottom:14px; border-bottom:1px solid #eef2f7; }
+            .step-number { display:inline-flex; width:28px; height:28px; align-items:center; justify-content:center; border-radius:999px; background:#1f4054; color:white; font-weight:800; font-size:13px; flex:0 0 28px; }
+            .step-title-copy { min-width:0; }
+            .section-help { margin-top:3px; color:#64748b; font-size:13px; line-height:1.35; }
+            .control-group { margin-top:16px; padding:14px; border:1px solid #e5eaf2; border-radius:10px; background:#fbfdff; }
+            .control-group-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:10px; }
+            .control-group-title { font-size:14px; font-weight:800; color:#1f2937; }
+            .control-group-help { color:#64748b; font-size:12px; }
             .table-title { font-size:15px; font-weight:700; margin-bottom:10px; }
-            .upload-box { border:2px dashed #9aa8b7; border-radius:8px; padding:26px; text-align:center; background:#fbfcfe; cursor:pointer; }
+            .upload-box { border:2px dashed #9aa8b7; border-radius:10px; padding:26px; text-align:center; background:#fbfcfe; cursor:pointer; transition:border-color .15s ease, background .15s ease; }
+            .upload-box:hover { border-color:#1f4054; background:#f8fafc; }
+            .mini-upload { padding:18px; }
             .status-line { margin-top:10px; color:#334155; font-size:13px; min-height:20px; }
-            .control-row { row-gap:12px; align-items:end; }
-            .wide-button { width:100%; margin-top:24px; }
+            .control-row { row-gap:12px; align-items:end; margin-top:2px; }
+            label, .form-label { font-size:13px; font-weight:700; color:#334155; margin-bottom:6px; }
+            .Select-control, input.form-control, textarea.form-control { border-radius:8px !important; border-color:#cfd8e3 !important; }
+            .compact-radio label { margin-right:14px; font-size:13px; color:#334155; }
+            .compact-radio input { margin-right:5px; }
+            .nested-workspace-summary { min-height:54px; border:1px solid #dbe2ea; border-radius:8px; background:#f8fafc; padding:9px 11px; font-size:13px; color:#334155; }
+            .audit-summary-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; margin:8px 0 14px; }
+            .audit-summary-card { border:1px solid #dbe2ea; border-radius:10px; background:#f8fafc; padding:12px; display:flex; flex-direction:column; gap:4px; min-height:92px; }
+            .audit-summary-card div { color:#64748b; font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:.02em; }
+            .audit-summary-card strong { color:#0f172a; font-size:15px; overflow-wrap:anywhere; }
+            .audit-summary-card small { color:#64748b; font-size:12px; line-height:1.3; overflow-wrap:anywhere; }
+            .audit-section { margin-top:14px; }
+            .wide-button { width:100%; margin-top:24px; border-radius:8px; font-weight:700; }
             .bin-action { width:100%; margin-top:8px; }
             .bin-action:first-child { margin-top:24px; }
             .inline-status { margin-top:0; display:flex; align-items:center; min-height:38px; }
@@ -3482,6 +3757,13 @@ app.index_string = """
             .export-status-wrap .export-progress { display:none; margin-top:6px; height:8px; }
             .dash-loading .export-status-wrap .export-progress-label { display:block; }
             .dash-loading .export-status-wrap .export-progress { display:block; }
+            @media (max-width: 768px) {
+                .panel { padding:14px; }
+                .step-title { gap:8px; }
+                .step-number { width:24px; height:24px; flex-basis:24px; font-size:12px; }
+                .section-title { font-size:16px; }
+                .control-group-head { display:block; }
+            }
         </style>
     </head>
     <body>
